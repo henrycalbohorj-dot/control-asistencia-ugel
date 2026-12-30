@@ -2,9 +2,7 @@
 
 Sistema web que lee un huellero ZKTeco MB360, calcula tardanzas y faltas según el horario de cada trabajador y entrega los reportes en Excel. El huellero solo recibe las marcas: el cálculo, los permisos y la gestión se hacen aquí.
 
-![Pantalla del trabajador, con datos inventados](docs/mi-asistencia.png)
 
-> Este repositorio no contiene claves, direcciones internas ni datos de trabajadores. Las capturas usan personal inventado.
 
 ## Qué hace
 - Lee las marcas del huellero por la red, con un botón o a horas programadas, sin duplicarlas.
@@ -55,8 +53,6 @@ Instala en `/opt/asistencia` y crea la base `asistencia`, el servicio del sistem
 2. `instalar.bat`
 3. `iniciar.bat`, que abre http://localhost:3200
 
-Los instaladores piden la IP del huellero, generan las claves al azar y las guardan en `.env`. Ese archivo no se sube al repositorio; `.env.ejemplo` muestra qué lleva.
-
 ## Base de datos
 ```mermaid
 erDiagram
@@ -92,5 +88,4 @@ La regla está en `backend/src/calculo.ts`, separada de la base de datos. Para p
 - Pensado para una red interna. Para publicarlo en internet hace falta HTTPS.
 
 ## Créditos
-Desarrollado por el Equipo de Informática – UGEL Chincha.
-*El soporte invisible que mueve toda la gestión educativa.*
+Desarrollado por Ing. Henry Braulio Pachas Davalos.
