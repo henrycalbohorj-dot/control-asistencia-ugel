@@ -1,0 +1,65 @@
+'use client';
+import { useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
+import { api, Aviso, Cabecera, Campo, Cargando, Dialogo, dur, Etiqueta, fechaCorta, fechaLarga, Formulario, hm, hoy, nombrar, num, plural, regimen, REGIMENES, situacion, sumar, Tolerancia, useAdmin, useDatos } from '../../../comp/base';
+import { Filtros, useConsulta, useFiltro } from '../../../comp/filtros';
+
+const TIPO: Record<string, string> = { EM: 'Entrada mañana', SM: 'Salida mañana', ET: 'Entrada tarde', ST: 'Salida tarde' };
+const min = (h: string) => +h.slice(0, 2) * 60 + +h.slice(3, 5);
+/** Cada marca es una entrada o una salida. Las repetidas en menos de 5 minutos se juntan con la primera */
+function movimientos(y: any, c: any[]) {
+  const nombre = (k: string) => y.corrido ? (k[0] === 'E' ? 'Entrada' : 'Salida') : TIPO[k], g: { q: any; mas: any[]; t: string }[] = [], validas = c.filter(q => !q.anulada), h = (q: any) => q.fecha_hora.slice(11);
+  for (const q of validas.filter(q => q.sentido)) g.push({ q, mas: [], t: nombre(q.sentido) });
+  for (const q of validas.filter(q => !q.sentido)) { const j = g.find(x => h(q) >= h(x.q) && min(h(q)) - min(h(x.q)) < 5); if (j) j.mas.push(q); else g.push({ q, mas: [], t: '' }); }
+  g.sort((a, b) => a.q.fecha_hora.localeCompare(b.q.fecha_hora));
+  const lugar = new Map([[y.ingresoM, 'EM'], [y.salidaM, 'SM'], [y.ingresoT, 'ET'], [y.salidaT, 'ST']]);
+  g.forEach((x, i) => { if (!x.t) { const k = lugar.get(h(x.q)); x.t = k ? nombre(k) : i && g[i - 1].t.startsWith('Entrada') ? 'Salida' : 'Entrada'; } });
+  return g;
+}
+/** Corregir una marca o agregar la que falta */
+function Editar({ p, m, corrido, cerrar, listo }: { p: any; m: any; corrido: boolean; cerrar: () => void; listo: () => void }) {
+  const ops = corrido ? [['EM', 'Entrada'], ['SM', 'Salida']] : Object.entries(TIPO), v = m.sentido === 'ET' && corrido ? 'EM' : m.sentido === 'ST' && corrido ? 'SM' : m.sentido, [ocupado, setOcupado] = useState(false), [e, setE] = useState('');
+  return <Dialogo titulo={m.id ? 'Editar marcación' : 'Agregar marcación'} cerrar={cerrar}>{m.id ? <p>{fechaLarga(m.fecha_hora.slice(0, 10)).replace(/^./, q => q.toUpperCase())}. {m.original ? `El huellero registró ${m.original.slice(11)}.` : `Marcó a las ${m.fecha_hora.slice(11)} (${m.metodo.toLowerCase()}).`} La marca original se conserva y puedes volver a ella.</p> : <p>Para olvidos o fallas del equipo. Quedará identificada como manual.</p>}{e && <Aviso tipo="mal">{e}</Aviso>}
+    <Formulario boton={m.id ? 'Guardar cambios' : 'Agregar marcación'} cancelar={cerrar} enviar={async f => { await (m.id ? api(`marcaciones/${m.id}/editar`, 'POST', { hora: f.hora, sentido: f.sentido, motivo: m.edicion ?? '' }) : api('marcaciones', 'POST', { persona_id: p.id, fecha: f.fecha, hora: f.hora, sentido: f.sentido })); cerrar(); listo(); }}>
+      {!m.id && <Campo n="Fecha"><input type="date" name="fecha" required max={hoy()} defaultValue={m.fecha} /></Campo>}
+      <div className="dos"><Campo n="Hora"><input type="time" name="hora" required defaultValue={m.id ? hm(m.fecha_hora.slice(11)) : ''} /></Campo><Campo n="Tipo"><select name="sentido" defaultValue={v ?? ''}><option value="">Automático, según la hora</option>{ops.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></Campo></div></Formulario>
+    {m.original && <button className="texto" disabled={ocupado} onClick={async () => { setOcupado(true); try { await api(`marcaciones/${m.id}/original`, 'POST'); cerrar(); listo(); } catch (x: any) { setE(x.message); setOcupado(false); } }}>Volver a la marca original ({m.original.slice(11, 16)})</button>}</Dialogo>;
+}
+
+/** El mes de una persona: un renglon por dia, con sus marcas en su lugar */
+function MesDe({ p, inicio, cerrar }: { p: any; inicio: string; cerrar: () => void }) {
+  const admin = useAdmin(), [mes, setMes] = useState(inicio), fin = sumar(sumar(mes + '-28', 4).slice(0, 8) + '01', -1), r = `desde=${mes}-01&hasta=${fin}`, { datos: d, error, cargar } = useDatos(`asistencia?${r}&ids=${p.id}&detalle=si`), { datos: m, cargar: otra } = useDatos(`marcaciones/${p.id}?${r}`);
+  const [abierto, setAbierto] = useState(''), [edita, setEdita] = useState<any>(null), [e, setE] = useState(''), x = d?.filas[0], listo = () => { void cargar(); void otra(); }, mover = (n: number) => { setAbierto(''); setMes(n < 0 ? sumar(mes + '-01', -1).slice(0, 7) : sumar(fin, 1).slice(0, 7)); };
+  const crudas = (f: string) => (m?.filas ?? []).filter((q: any) => q.fecha_hora.startsWith(f)).reverse(), dias = x?.dias.filter((y: any) => crudas(y.fecha).length || !'XN'.includes(y.e) || (y.e === 'N' && y.feriado && y.fecha >= p.fecha_inicio)) ?? [], partido = dias.some((y: any) => !y.corrido) || !dias.length, cols = partido ? 7 : 5;
+  // Informatica edita desde la misma hora; si falta, la agrega
+  const hora = (y: any, k: string, h?: string, tarde = 0) => {
+    const c = h && crudas(y.fecha).find((q: any) => !q.anulada && q.fecha_hora.slice(11) === h), cont = h ? <>{hm(h)}{c?.original && <Pencil size={12} className="lapiz" aria-label="Editada" />}{tarde > 0 && <small>{dur(tarde)} tarde</small>}</> : '–', cl = `h${tarde ? ' mal' : ''}${h ? '' : ' no'}`;
+    return admin && y.fecha <= hoy() ? <button className={`${cl} edh`} data-t={h ? 'Editar' : 'Agregar esta marca'} aria-label={h ? `Editar ${hm(h)}` : `Agregar ${TIPO[k].toLowerCase()}`} onClick={() => setEdita(h ? { ...c, corrido: y.corrido } : { fecha: y.fecha, sentido: k, corrido: y.corrido })}>{cont}</button> : <span className={cl}>{cont}</span>;
+  };
+  const hacer = async (q: any, que: string) => { setE(''); try { await api(`marcaciones/${q.id}/${que}`, 'POST', {}); } catch (z: any) { setE(z.message); } listo(); };
+  const acciones = (q: any, y: any) => admin && <span className="acc"><button className="texto" onClick={() => setEdita({ ...q, corrido: y.corrido })}>Editar</button><button className="texto" onClick={() => hacer(q, 'anular')}>Anular</button></span>;
+  const nota = (q: any) => [q.metodo, q.original && `Editada por ${q.usuario}${q.original === q.fecha_hora ? '' : `, antes ${q.original.slice(11, 16)}`}${q.edicion ? `: ${q.edicion}` : ''}`, q.sustento && `Sustento: ${q.sustento}`].filter(Boolean).join('. ');
+  return <Dialogo ancho titulo={nombrar(p.nombre)} cerrar={cerrar}><div className="mes-cab"><div><b>{p.dni ? `DNI ${p.dni}` : `Código ${p.codigos[0]}`}</b><span>{[regimen(p.regimen), p.cargo, p.area].filter(Boolean).join(', ')}</span>{x && <span>Horario {x.regla.nombre}: {hm(x.regla.m_ingreso)} a {hm(x.regla.m_salida)}{x.regla.t_ingreso && ` y ${hm(x.regla.t_ingreso)} a ${hm(x.regla.t_salida)}`}</span>}</div>{x && <Tolerancia f={x} />}
+      <div className="navmes"><button className="sec ico" aria-label="Mes anterior" onClick={() => mover(-1)}><ChevronLeft size={19} /></button><b>{new Date(mes + '-15T12:00:00').toLocaleDateString('es-PE', { month: 'long', year: 'numeric' }).replace(/^./, q => q.toUpperCase())}</b><button className="sec ico" aria-label="Mes siguiente" disabled={mes >= hoy().slice(0, 7)} onClick={() => mover(1)}><ChevronRight size={19} /></button></div></div>
+    {e && <Aviso tipo="mal">{e}</Aviso>}
+    {!d || !m ? <Cargando error={error} /> : <>{!dias.length ? <p className="vacio">No hay marcaciones en este mes.</p> : <div className="tabla mestabla"><table><thead><tr><th>Día</th>{partido ? <><th>Entrada mañana</th><th>Salida mañana</th><th>Entrada tarde</th><th>Salida tarde</th></> : <><th>Entrada</th><th>Salida</th></>}<th>Situación</th><th></th></tr></thead>
+      {dias.map((y: any) => { const c = crudas(y.fecha), ab = abierto === y.fecha; return <tbody key={y.fecha}><tr><td className="nada"><b>{fechaLarga(y.fecha).replace(/^./, q => q.toUpperCase())}</b></td><td>{hora(y, 'EM', y.ingresoM, y.tardeM)}</td>{partido && y.corrido ? <><td colSpan={2} className="suave">Jornada corrida</td><td>{hora(y, 'SM', y.salidaM)}</td></> : <><td>{hora(y, 'SM', y.salidaM)}</td>{partido && <><td>{hora(y, 'ET', y.ingresoT, y.tardeT)}</td><td>{hora(y, 'ST', y.salidaT)}</td></>}</>}<td><Etiqueta e={situacion(y, d.corte)} />{y.nota && <small>{y.nota}</small>}{y.feriado && y.feriado !== 'Cumpleaños' && <small>{y.feriado}</small>}{y.sinMarcar.length > 0 && <small>No marcó: {y.sinMarcar.join(', ')}</small>}</td>
+        <td className="num">{c.length > 0 && <button className="sec chico" aria-expanded={ab} onClick={() => setAbierto(ab ? '' : y.fecha)}>{ab ? 'Ocultar' : 'Ver marcas'}<ChevronDown size={15} className={ab ? 'vuelta' : ''} aria-hidden /></button>}</td></tr>
+        {ab && <tr className="crudas"><td colSpan={cols}><ul>{movimientos(y, c).map(({ q, mas, t }) => <li key={q.id}><b>{q.fecha_hora.slice(11)}</b><strong className={t.startsWith('Entrada') ? 'ent' : 'sal'}>{t}</strong><span>{nota(q)}{mas.length > 0 && <details><summary>Marcó {mas.length + 1} veces seguidas</summary>{mas.map((z: any) => <span key={z.id} className="rep"><b>{z.fecha_hora.slice(11)}</b>{acciones(z, y)}</span>)}</details>}</span>{acciones(q, y)}</li>)}
+          {c.filter((q: any) => q.anulada).map((q: any) => <li key={q.id} className="nula"><b>{q.fecha_hora.slice(11)}</b><strong>Anulada</strong><span>{q.motivo}</span>{admin && <span className="acc"><button className="texto" onClick={() => hacer(q, 'restaurar')}>Restaurar</button><button className="texto rojo" onClick={() => { if (confirm(`¿Eliminar la marca de las ${q.fecha_hora.slice(11)}? Desaparecerá de todas las pantallas y reportes, como si no hubiera marcado. No se puede deshacer.`)) void hacer(q, 'eliminar'); }}>Eliminar</button></span>}</li>)}</ul></td></tr>}</tbody>; })}
+      </table></div>}
+      <p className="suave nota2">{admin ? 'Haz clic en una hora para corregirla, o en un guion para agregar la que falta. ' : ''}La entrada y la salida se reconocen por la hora, y las marcas seguidas en menos de 5 minutos se cuentan una vez.</p>
+      <div className="botones">{admin && <button className="sec" onClick={() => setEdita({ fecha: mes === hoy().slice(0, 7) ? hoy() : `${mes}-01`, corrido: x?.regla.t_ingreso == null })}>Agregar marcación</button>}<a className="boton" href={`/api/asistencia/excel?${r}&ids=${p.id}`}>Descargar Excel del mes</a></div></>}
+    {edita && <Editar p={p} m={edita} corrido={edita.corrido} cerrar={() => setEdita(null)} listo={listo} />}</Dialogo>;
+}
+export default function Marcaciones() {
+  const { f, horarios } = useFiltro(), q = useConsulta(), { datos: d, error, ocupado } = useDatos(`marcaciones?${q}`), [ver, setVer] = useState('todos'), [abre, setAbre] = useState<any>(null), filas = d?.filas.filter((x: any) => ver === 'todos' || (ver === 'con' ? x.total : !x.total)) ?? [];
+  return <><Cabecera titulo="Marcaciones" sub={d && `${plural(d.filas.filter((x: any) => x.total).length, 'trabajador marcó', 'trabajadores marcaron')} en el periodo. Haz clic en uno para ver su mes.`}><a className="boton" href={`/api/marcaciones/excel?${q}`}>Descargar Excel</a></Cabecera>
+    <Filtros><label><span>Mostrar</span><select value={ver} onChange={x => setVer(x.target.value)}><option value="todos">Todos</option><option value="con">Con marcas</option><option value="sin">Sin marcas</option></select></label></Filtros>
+    {!d ? <Cargando error={error} /> : <div className={ocupado ? 'contenido ocupado' : 'contenido'}>{REGIMENES.map(r => { const fs = filas.filter((x: any) => x.persona.regimen === r); return fs.length > 0 && <section key={r} className="grupo-reg"><h2>{regimen(r)}<span>{num(fs.length)}</span></h2><div className="cuadros">{fs.map((x: any) => { const n = nombrar(x.persona.nombre), h = horarios.find(y => y.id === x.persona.horario_id); return <button key={x.persona.id} className="cuadro" onClick={() => setAbre(x.persona)}><span className="quien"><i>{n === 'Nombre pendiente' ? '?' : n.split(' ').slice(0, 2).map(y => y[0]).join('')}</i><span><b className={n === 'Nombre pendiente' ? 'pend' : ''}>{n}</b><small>{x.persona.dni ? `DNI ${x.persona.dni}` : `Código ${x.persona.codigos[0]}`}</small></span></span>
+        <span className="datos2"><span>{x.persona.area || 'Sin área'}</span><span>Horario {h?.nombre ?? 'General'}</span></span>
+        {x.ultimo ? <span className="ult"><small>{x.ultimo === hoy() ? 'Hoy marcó' : `Última vez, ${fechaCorta(x.ultimo)}`}</small><span>{x.horas.filter((y: string, i: number) => x.horas.indexOf(y) === i).slice(0, 6).map((y: string) => { const t = x.tardes.find((k: any) => k.h === y); return <em key={y} className={t ? 'mal' : ''}>{y}</em>; })}</span>{x.tardes.length > 0 && <small className="rojo">Llegó {dur(x.tardes.reduce((s: number, k: any) => s + k.min, 0))} tarde</small>}</span> : <span className="ult"><small>Sin marcas en el periodo</small></span>}
+        <span className="pie2">{x.total ? <>{plural(x.total, 'marca', 'marcas')} en {plural(x.dias, 'día', 'días')}</> : 'Ver otros meses'}<ChevronRight size={17} aria-hidden /></span></button>; })}</div></section>; })}
+      {!filas.length && <p className="placa vacio">Nadie coincide con estos filtros.</p>}</div>}
+    {abre && <MesDe p={abre} inicio={f.hasta.slice(0, 7)} cerrar={() => setAbre(null)} />}</>;
+}

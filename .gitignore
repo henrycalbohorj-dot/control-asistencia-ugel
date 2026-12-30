@@ -1,0 +1,23 @@
+# Claves y configuracion de cada instalacion
+.env
+.env.*
+!.env.ejemplo
+# Datos reales: nunca al repositorio
+*.csv
+*.xlsx
+*.xls
+*.dat
+*.mdb
+*.dump
+*.sql.gz
+*.zip
+# Lo que se genera al compilar
+node_modules/
+backend/dist/
+backend/public/
+frontend/out/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+__pycache__/
+venv/
